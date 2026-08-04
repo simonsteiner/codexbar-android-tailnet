@@ -1,29 +1,16 @@
 package com.codexbar.android.core.widget
 
 import android.content.Context
-import android.content.Intent
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
-import androidx.glance.Image
-import androidx.glance.ImageProvider
-import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionStartActivity
-import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
-import androidx.glance.appwidget.action.ActionCallback
-import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
+import androidx.glance.appwidget.updateAll
 import androidx.glance.background
 import androidx.glance.layout.Alignment
-import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
@@ -31,289 +18,152 @@ import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
-import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
-import com.codexbar.android.MainActivity
-import com.codexbar.android.R
-import com.codexbar.android.core.domain.model.AiService
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.codexbar.android.core.di.SnapshotEntryPoint
+import com.codexbar.android.core.domain.model.ProviderUsage
+import com.codexbar.android.core.domain.model.UsageWindow
+import dagger.hilt.android.EntryPointAccessors
 import java.time.Duration
 import java.time.Instant
-import kotlin.math.roundToInt
 
+/**
+ * Home-screen widget.
+ *
+ * Renders from the repository's cached snapshot rather than fetching: `provideGlance` runs whenever
+ * the launcher asks, which is far more often than we want to hit the host. [QuotaRefreshWorker]
+ * owns refreshing and calls [refreshAll] afterwards.
+ */
 class QuotaGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val widgetPrefs = WidgetPrefsManager(context)
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            SnapshotEntryPoint::class.java
+        )
+        val snapshot = entryPoint.snapshotRepository().cached()
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        val selectedServices = widgetPrefs.getSelectedServices(appWidgetId)
+        val selected = entryPoint.widgetPrefsManager().getSelectedProviders(appWidgetId)
+
+        val rows = snapshot?.windowsByUrgency()
+            ?.filter { (provider, _) -> selected.isEmpty() || provider.id in selected }
+            ?.take(MAX_ROWS)
+            .orEmpty()
 
         provideContent {
             GlanceTheme {
-                WidgetContent(selectedServices.toList().sortedBy { it.ordinal }, widgetPrefs)
-            }
-        }
-    }
-
-    @Composable
-    private fun WidgetContent(
-        services: List<AiService>,
-        widgetPrefs: WidgetPrefsManager
-    ) {
-        Box(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .cornerRadius(20.dp)
-                .background(ColorProvider(Color(0xB01C1B1F)))
-                .clickable(actionStartActivity<MainActivity>())
-                .padding(16.dp)
-        ) {
-            if (services.isEmpty()) {
-                EmptyState()
-            } else {
-                Column(modifier = GlanceModifier.fillMaxSize()) {
-                    for ((index, service) in services.withIndex()) {
-                        if (index > 0) {
-                            Spacer(modifier = GlanceModifier.height(4.dp))
-                            Divider()
-                            Spacer(modifier = GlanceModifier.height(8.dp))
-                        }
-                        ServiceSection(service, widgetPrefs, showRefresh = index == 0)
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun EmptyState() {
-        Box(
-            modifier = GlanceModifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "No services configured",
-                style = TextStyle(color = ColorProvider(Color.White.copy(alpha = 0.6f)), fontSize = 14.sp)
-            )
-        }
-    }
-
-    @Composable
-    private fun Divider() {
-        Box(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(ColorProvider(Color.White.copy(alpha = 0.1f)))
-        ) {}
-    }
-
-    @Composable
-    private fun ServiceSection(
-        service: AiService,
-        widgetPrefs: WidgetPrefsManager,
-        showRefresh: Boolean
-    ) {
-        val labels = widgetPrefs.getCachedLabels(service)
-        val tier = widgetPrefs.getCachedTier(service)
-
-        Column(modifier = GlanceModifier.fillMaxWidth()) {
-            // Header: service name + tier + refresh button
-            Row(
-                modifier = GlanceModifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Service icon dot
-                Box(
+                Column(
                     modifier = GlanceModifier
-                        .size(10.dp)
-                        .cornerRadius(5.dp)
-                        .background(ColorProvider(Color(service.brandColor)))
-                ) {}
-                Spacer(modifier = GlanceModifier.width(8.dp))
-
-                Text(
-                    text = service.displayName,
-                    style = TextStyle(
-                        color = ColorProvider(Color.White),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                )
-
-                if (tier != null) {
-                    Spacer(modifier = GlanceModifier.width(8.dp))
-                    Box(
-                        modifier = GlanceModifier
-                            .cornerRadius(4.dp)
-                            .background(ColorProvider(Color.White.copy(alpha = 0.15f)))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
+                        .fillMaxSize()
+                        .background(GlanceTheme.colors.widgetBackground)
+                        .padding(12.dp)
+                ) {
+                    if (rows.isEmpty()) {
                         Text(
-                            text = tier,
-                            style = TextStyle(
-                                color = ColorProvider(Color.White.copy(alpha = 0.7f)),
-                                fontSize = 11.sp
-                            )
+                            text = if (snapshot == null) "Open CodexBar to connect"
+                            else "No usage windows",
+                            style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 13.sp)
                         )
+                    } else {
+                        rows.forEach { (provider, window) ->
+                            WindowRow(provider, window)
+                            Spacer(GlanceModifier.height(8.dp))
+                        }
                     }
                 }
-
-                Spacer(modifier = GlanceModifier.defaultWeight())
-
-                if (showRefresh) {
-                    Image(
-                        provider = ImageProvider(R.drawable.ic_refresh),
-                        contentDescription = "Refresh",
-                        modifier = GlanceModifier
-                            .size(18.dp)
-                            .clickable(actionRunCallback<RefreshWidgetAction>()),
-                        colorFilter = ColorFilter.tint(ColorProvider(Color.White.copy(alpha = 0.5f)))
-                    )
-                }
-            }
-
-            Spacer(modifier = GlanceModifier.height(8.dp))
-
-            // Each usage window — same layout as app dashboard
-            for ((index, label) in labels.withIndex()) {
-                if (index > 0) Spacer(modifier = GlanceModifier.height(6.dp))
-                WindowRow(service, label, widgetPrefs)
-            }
-
-            // Show placeholder if no cached data yet
-            if (labels.isEmpty()) {
-                Text(
-                    text = "Waiting for data...",
-                    style = TextStyle(
-                        color = ColorProvider(Color.White.copy(alpha = 0.4f)),
-                        fontSize = 12.sp
-                    )
-                )
             }
         }
     }
 
     @Composable
-    private fun WindowRow(
-        service: AiService,
-        label: String,
-        widgetPrefs: WidgetPrefsManager
-    ) {
-        val utilization = widgetPrefs.getCachedUtilization(service, label)
-        val remaining = ((1f - utilization) * 100).toInt()
-        val resetsAt = widgetPrefs.getCachedResetsAt(service, label)
-        val resetText = resetsAt?.let { formatResetTime(it) } ?: ""
-
+    private fun WindowRow(provider: ProviderUsage, window: UsageWindow) {
         Column(modifier = GlanceModifier.fillMaxWidth()) {
-            // Label + percentage
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = label,
+                    text = "${provider.name} · ${window.label}",
                     style = TextStyle(
-                        color = ColorProvider(Color.White.copy(alpha = 0.7f)),
-                        fontSize = 12.sp
-                    )
-                )
-                Spacer(modifier = GlanceModifier.defaultWeight())
-                Text(
-                    text = "${remaining}% left",
-                    style = TextStyle(
-                        color = utilizationColor(utilization),
+                        color = GlanceTheme.colors.onSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 )
-            }
-
-            Spacer(modifier = GlanceModifier.height(3.dp))
-
-            // Progress bar
-            SegmentedProgressBar(utilization)
-
-            // Reset time
-            if (resetText.isNotEmpty()) {
-                Spacer(modifier = GlanceModifier.height(2.dp))
-                Row(modifier = GlanceModifier.fillMaxWidth()) {
-                    Spacer(modifier = GlanceModifier.defaultWeight())
-                    Text(
-                        text = "Resets in $resetText",
-                        style = TextStyle(
-                            color = ColorProvider(Color.White.copy(alpha = 0.4f)),
-                            fontSize = 10.sp
-                        )
+                Spacer(GlanceModifier.width(8.dp))
+                Text(
+                    // Leads with headroom, matching the phone and PWA surfaces.
+                    text = "${window.remainingPercent}% left",
+                    style = TextStyle(
+                        color = ColorProvider(barColor(window)),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                }
+                )
+            }
+            Spacer(GlanceModifier.height(3.dp))
+            ProgressBar(window)
+            window.resetsAt?.let {
+                Text(
+                    text = "resets in ${formatCountdown(it)}",
+                    style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 10.sp)
+                )
             }
         }
     }
 
+    /**
+     * Glance has no progress primitive, so the bar is two backgrounded boxes. Widths are whole
+     * percentage steps because Glance resolves sizes at composition time, not layout time.
+     */
     @Composable
-    private fun SegmentedProgressBar(utilization: Float) {
-        val totalSegments = 24
-        val filledSegments = ((1f - utilization) * totalSegments).roundToInt().coerceIn(0, totalSegments)
-        val fillColor = utilizationColor(utilization)
-        val trackColor = ColorProvider(Color.White.copy(alpha = 0.1f))
-
-        Row(
-            modifier = GlanceModifier.fillMaxWidth().height(4.dp)
-        ) {
-            for (i in 0 until totalSegments) {
-                val color = if (i < filledSegments) fillColor else trackColor
-                Box(
-                    modifier = GlanceModifier
+    private fun ProgressBar(window: UsageWindow) {
+        val filledSteps = (window.utilization * BAR_STEPS).toInt().coerceIn(0, BAR_STEPS)
+        Row(modifier = GlanceModifier.fillMaxWidth().height(4.dp)) {
+            repeat(BAR_STEPS) { index ->
+                Spacer(
+                    GlanceModifier
                         .defaultWeight()
                         .height(4.dp)
-                        .background(color)
-                ) {}
-                if (i < totalSegments - 1) {
-                    Spacer(modifier = GlanceModifier.width(1.dp))
-                }
+                        .background(
+                            if (index < filledSteps) ColorProvider(barColor(window))
+                            else ColorProvider(Color(0xFF2A2A32))
+                        )
+                )
             }
+        }
+    }
+
+    private fun barColor(window: UsageWindow): Color = when {
+        window.utilization >= 0.90 -> Color(0xFFF5455C)
+        window.utilization >= 0.75 -> Color(0xFFF5A524)
+        else -> Color(0xFF16D3B4)
+    }
+
+    private fun formatCountdown(resetsAt: Instant): String {
+        val minutes = Duration.between(Instant.now(), resetsAt).toMinutes()
+        if (minutes <= 0) return "now"
+        val days = minutes / 1440
+        val hours = (minutes % 1440) / 60
+        return when {
+            days > 0 -> "${days}d ${hours}h"
+            hours > 0 -> "${hours}h ${minutes % 60}m"
+            else -> "${minutes}m"
         }
     }
 
     companion object {
-        fun utilizationColor(utilization: Float): ColorProvider {
-            val color = when {
-                utilization >= 0.85f -> Color(0xFFEF5350)
-                utilization >= 0.60f -> Color(0xFFFFB74D)
-                else -> Color(0xFF81C784)
-            }
-            return ColorProvider(color)
-        }
+        private const val MAX_ROWS = 4
+        private const val BAR_STEPS = 20
 
-        fun formatResetTime(epochSecond: Long): String {
-            val now = Instant.now()
-            val resetAt = Instant.ofEpochSecond(epochSecond)
-            if (resetAt.isBefore(now)) return ""
-            val duration = Duration.between(now, resetAt)
-            val hours = duration.toHours()
-            val minutes = duration.toMinutes() % 60
-            return when {
-                hours >= 24 -> "${hours / 24}d ${hours % 24}h"
-                hours > 0 -> "${hours}h ${minutes}m"
-                else -> "${minutes}m"
-            }
+        suspend fun refreshAll(context: Context) {
+            QuotaGlanceWidget().updateAll(context)
         }
-    }
-}
-
-class RefreshWidgetAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        val intent = Intent("com.codexbar.android.ACTION_REFRESH")
-        intent.setPackage(context.packageName)
-        context.sendBroadcast(intent)
-        QuotaGlanceWidget().update(context, glanceId)
     }
 }

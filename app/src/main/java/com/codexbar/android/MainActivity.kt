@@ -40,8 +40,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) {
         // After returning from the battery optimization dialog,
-        // schedule workers regardless of the result
-        WorkManagerInitializer.scheduleTokenRefresh(this)
+        // schedule the refresh worker regardless of the result
         WorkManagerInitializer.schedulePeriodicRefresh(this)
     }
 

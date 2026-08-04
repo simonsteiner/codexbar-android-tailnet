@@ -1,28 +1,25 @@
 package com.codexbar.android.feature.settings
 
-import com.codexbar.android.core.domain.model.AiService
+import com.codexbar.android.core.settings.SettingsStore
 
 data class SettingsUiState(
-    val serviceStates: Map<AiService, ServiceCredentialState> = AiService.entries.associateWith {
-        ServiceCredentialState()
-    },
-    val refreshIntervalMinutes: Long = 30L,
+    val serverUrl: String = "",
+    /** Optional, and empty in the recommended setup — the tailnet proxy holds the token host-side. */
+    val dashboardToken: String = "",
+    val refreshIntervalMinutes: Long = SettingsStore.DEFAULT_REFRESH_MINUTES,
     val notificationsEnabled: Boolean = true,
-    val showDeleteConfirmDialog: Boolean = false
-)
+    val notifyThresholdPercent: Int = SettingsStore.DEFAULT_THRESHOLD,
+    val testState: ConnectionTest = ConnectionTest.Idle
+) {
+    /** What the app will actually call, so the user can see the resolved path before saving. */
+    val resolvedUrl: String
+        get() = if (serverUrl.isBlank()) "" else
+            SettingsStore.snapshotUrl(serverUrl, hasToken = dashboardToken.isNotBlank())
+}
 
-data class ServiceCredentialState(
-    val accessToken: String = "",
-    val refreshToken: String = "",
-    val accountId: String = "", // Codex only
-    val oauthClientId: String = "", // Gemini only
-    val oauthClientSecret: String = "", // Gemini only
-    val expiresAtDisplay: String = "", // Gemini only (read-only)
-    val isValidating: Boolean = false,
-    val validationResult: ValidationResult? = null
-)
-
-sealed class ValidationResult {
-    data object Success : ValidationResult()
-    data class Failure(val message: String) : ValidationResult()
+sealed interface ConnectionTest {
+    data object Idle : ConnectionTest
+    data object Running : ConnectionTest
+    data class Success(val providerCount: Int) : ConnectionTest
+    data class Failure(val message: String) : ConnectionTest
 }

@@ -44,3 +44,9 @@ upstream-codexbar/
 
 # REQUIREMENTS (dev only)
 REQUIREMENTS.md
+
+local.properties
+.gradle/
+build/
+app/build/
+.idea/
