@@ -75,6 +75,29 @@ export ANDROID_HOME=~/Android/sdk
 
 Needs a JDK with `javac` (a headless JRE is not enough) and `platforms;android-35`.
 
+### Installing on a phone over the tailnet
+
+No USB or `adb` needed: serve the debug APK from a loopback port, put it on the tailnet with
+`tailscale serve`, and download it in the phone's browser.
+
+```bash
+mkdir -p ~/.cache/codexbar-apk
+ln -sf "$PWD/app/build/outputs/apk/debug/app-debug.apk" ~/.cache/codexbar-apk/codexbar.apk
+(cd ~/.cache/codexbar-apk && python3 -m http.server <loopback port> --bind 127.0.0.1) &
+tailscale serve --bg --https=<port> <loopback port>
+```
+
+Then open `https://your-host.your-tailnet.ts.net:<port>/codexbar.apk` on the phone and install it.
+
+- The python hop is there because `tailscale serve` needs root to serve a file path, but not to
+  proxy a loopback port.
+- Pick a `<port>` no other mapping uses: `tailscale serve` replaces an existing one without asking.
+- The symlink means a rebuild is served as soon as it lands.
+- The `tailscale serve` mapping persists, but `http.server` dies with your shell session. Restart
+  it before the next download; the mapping needs no change. `tailscale serve --https=<port> off`
+  removes it.
+- There's no logcat this way: a crash on launch only shows up on the phone itself.
+
 ## Status
 
 The data layer, DI, dashboard, settings, widget, tile, worker, and notifications are all rewritten
